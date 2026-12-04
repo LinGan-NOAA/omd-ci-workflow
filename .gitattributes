@@ -1,0 +1,3 @@
+/.github/workflows/NCO_Consistency_Bash.yml text eol=lf
+/.github/workflows/tools/linter_nco_consistency_bash_summary.py text eol=lf
+/.github/workflows/tools/regression_test/regression_test_bash_helper.py text eol=lf

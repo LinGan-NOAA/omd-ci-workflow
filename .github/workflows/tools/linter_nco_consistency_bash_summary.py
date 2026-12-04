@@ -48,7 +48,7 @@ MAX_AUDIT_LIST_ITEMS = 200
 # Decision: encode all ASCII Markdown punctuation characters via &#ord;.
 # Justification: prevents table pipe breakouts, spoofed links, emphasis,
 # or inline HTML injection from untrusted filenames and skip comments.
-MARKDOWN_PUNCTUATION = frozenset("!#$%()*+,-./:;=?@[\]^_`{|}~")
+MARKDOWN_PUNCTUATION = frozenset(r"!#$%()*+,-./:;=?@[\]^_`{|}~")
 
 # Logic: lint/convention failure tags represented in Checkstyle XMLs;
 # operational/security failures are surfaced under ### Execution Failures.

@@ -621,8 +621,10 @@ jobs:
             s="${s//&/&amp;}"
             s="${s//</&lt;}"
             s="${s//>/&gt;}"
-            s="${s//"/&quot;}"
-            s="${s//'/&apos;}"
+            local dq='"'
+            local sq="'"
+            s="${s//$dq/&quot;}"
+            s="${s//$sq/&apos;}"
             out_ref="${s}"
           }
 
@@ -679,7 +681,8 @@ jobs:
               return 1
             fi
             # Reject shell metacharacters and whitespace inside exclusion patterns.
-            if [[ "${norm}" =~ [\$\`\;\&\|\(\)\<\>\ \"'\[\]\?[:space:]] ]]; then
+            local bad_chars=$'[[:space:]\\$`;&|()<>\"\047\\[\\]\\?]'
+            if [[ "${norm}" =~ ${bad_chars} ]]; then
               return 1
             fi
             # Class A: Directory rule (<rel_dir>/* or <rel_dir>/)
@@ -1138,6 +1141,49 @@ jobs:
 
           # Stream candidates from disk; validate file/symlink types without executing code.
           eligible_target_files=0
+          awk_script_path="${RUNNER_TEMP:-/tmp}/.nco_scan_script.awk"
+          cat << 'EOF_AWK' > "${awk_script_path}"
+            BEGIN {
+              has_setx = 0
+              last_code = ""
+              last_line = 1
+              skip_all = 0
+              skip_sc = 0
+              skip_sb = 0
+              skip_sx = 0
+              skip_ez = 0
+            }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              if (line ~ /^[[:space:]]*#[[:space:]]*(ci-ignore|ci-skip|shellcheck[[:space:]]+disable)[[:space:]:=]/) {
+                trimmed = line
+                sub(/^[[:space:]]+/, "", trimmed)
+                printf "SKIP_LINE %d %s\n", NR, trimmed
+                low = tolower(trimmed)
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*all([[:space:],]|$)/) skip_all = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_shellcheck/) skip_sc = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*shebang_script/) skip_sb = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_setx/) skip_sx = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_exitzero/) skip_ez = 1
+              }
+              clean = line
+              sub(/#.*/, "", clean)
+              if (clean ~ /(^|[;[:space:]])set([[:space:]]+|$)/ &&
+                  clean ~ /(-[a-zA-Z0-9]*x[a-zA-Z0-9]*|-o[[:space:]]+xtrace)/) {
+                has_setx = 1
+              }
+              if (clean !~ /^[[:space:]]*$/) {
+                last_code = clean
+                last_line = NR
+              }
+            }
+            END {
+              printf "META %d %d %d %d %d %d %d %s\n",
+                has_setx, skip_all, skip_sc, skip_sb, skip_sx, skip_ez, last_line, last_code
+            }
+          EOF_AWK
+
           while IFS= read -r -d '' file; do
             norm_file="${file#./}"
             is_sym=0
@@ -1229,33 +1275,7 @@ jobs:
 
             # Extract inline skip directives, set -x, and trailing code line in one awk pass.
             awk_rc=0
-            awk_out="$(awk '
-              BEGIN { has_setx=0; last_code=""; last_line=1;
-                      skip_all=0; skip_sc=0; skip_sb=0; skip_sx=0; skip_ez=0; }
-              {
-                line = $0; sub(/\r$/, "", line);
-                if (line ~ /^[[:space:]]*#[[:space:]]*(ci-ignore|ci-skip|shellcheck[[:space:]]+disable)[[:space:]:=]/) {
-                  trimmed = line; sub(/^[[:space:]]+/, "", trimmed);
-                  printf "SKIP_LINE %d %s\n", NR, trimmed;
-                  low = tolower(trimmed);
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*all([[:space:],]|$)/) skip_all = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_shellcheck/) skip_sc = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*shebang_script/) skip_sb = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_setx/) skip_sx = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_exitzero/) skip_ez = 1;
-                }
-                clean = line; sub(/#.*/, "", clean);
-                if (clean ~ /(^|[;[:space:]])set([[:space:]]+|$)/ &&
-                    clean ~ /(-[a-zA-Z0-9]*x[a-zA-Z0-9]*|-o[[:space:]]+xtrace)/) {
-                  has_setx = 1;
-                }
-                if (clean !~ /^[[:space:]]*$/) { last_code = clean; last_line = NR; }
-              }
-              END {
-                printf "META %d %d %d %d %d %d %d %s\n",
-                  has_setx, skip_all, skip_sc, skip_sb, skip_sx, skip_ez, last_line, last_code;
-              }
-            ' "${scan_path}")" || awk_rc=$?
+            awk_out="$(awk -f "${awk_script_path}" "${scan_path}")" || awk_rc=$?
             if (( awk_rc != 0 )); then
               log_msg "FAIL (awk_scan): failed reading ${norm_file} (exit ${awk_rc})"
               add_nco_finding "${norm_file}" "1" "error" "awk_scan" \
@@ -1350,7 +1370,7 @@ jobs:
 
             log_msg "CHECKED_FILE: ${norm_file} | CHECKS: ${active_checks[*]:-none}"
           done < "${cand_sorted}"
-          rm -f "${cand_sorted}"
+          rm -f "${cand_sorted}" "${awk_script_path}"
           if (( eligible_target_files == 0 )); then
             log_msg "NO_TARGETS: No eligible Bash target files remained after selection and exclusions; checks were skipped"
           fi

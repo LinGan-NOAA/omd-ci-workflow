@@ -124,9 +124,9 @@ class TestBashSummaryHelper(unittest.TestCase):
 
     def test_balanced_findings_and_spillover(self):
         """Verify 50-row balanced cap with spillover between NCO and SC."""
-        # Logic: create 40 NCO rows and 40 SC rows -> expect 25 + 25 = 50.
+        # Logic: create 40 NCO rows and 60 SC rows -> expect 25 + 25 = 50.
         nco = [{"source": f"NCO.r{i}"} for i in range(40)]
-        sc = [{"source": f"ShellCheck.SC{i}"} for i in range(40)]
+        sc = [{"source": f"ShellCheck.SC{i}"} for i in range(60)]
         balanced = MOD.select_balanced_findings(nco, sc, limit=50)
         self.assertEqual(len(balanced), 50)
         nco_cnt = sum(1 for r in balanced if r["source"].startswith("NCO."))
