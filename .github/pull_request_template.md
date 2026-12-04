@@ -24,9 +24,15 @@
 ### Test cases: 
 <!-- Add 'x' inside the brackets (without space). -->
 - [ ] Engineering tests
-  - [ ] Retro
-  - [ ] Ensemble
-  - [ ] Parallel
+  - [ ] Non-DA engineering test
+  - [ ] DA engineering test
+    - [ ] Retro
+    - [ ] Ensemble
+    - [ ] Parallel
+- [ ] RRFS fire weather
+- [ ] RRFS_A:
+- [ ] RRFS_B:
+- [ ] RTMA:
 - [ ] Others:
 
 ## ISSUE: 
