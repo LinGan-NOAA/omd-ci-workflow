@@ -70,9 +70,9 @@ FAIL_LINE_RE = re.compile(r"^FAIL \(([^)]+)\):\s*(.*)$")
 # Logic: parse structured WARNING (<warn_tag>): <message> log records.
 WARN_LINE_RE = re.compile(r"^WARNING \(([^)]+)\):\s*(.*)$")
 
-# Logic: parse EXCLUDED_RULE: type=<DIR|EXT|FILE> | pattern=<pat> records.
+# Logic: parse EXCLUDED_RULE: type=<DIR|EXT|FILE|GLOB> | pattern=<pat> records.
 EXCL_RULE_RE = re.compile(
-    r"^EXCLUDED_RULE:\s*type=(DIR|EXT|FILE)\s*\|\s*pattern=(.+)$"
+    r"^EXCLUDED_RULE:\s*type=(DIR|EXT|FILE|GLOB)\s*\|\s*pattern=(.+)$"
 )
 
 # Logic: parse final SUMMARY exit status emitted by bash-check step.
@@ -569,7 +569,8 @@ def build_summary(artifact_dir):
     out.append(
         f"<summary>Audit Trail: Checked ({checked_cnt}) | "
         f"Exclude Rules ({len(excl_rules)}: DIR={rt.get('DIR', 0)}, "
-        f"EXT={rt.get('EXT', 0)}, FILE={rt.get('FILE', 0)}) | "
+        f"EXT={rt.get('EXT', 0)}, FILE={rt.get('FILE', 0)}, "
+        f"GLOB={rt.get('GLOB', 0)}) | "
         f"Skipped Files ({len(log_state['skipped_files'])}) | "
         f"Inline Skips ({len(inline_skips)})</summary>"
     )

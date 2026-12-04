@@ -679,58 +679,169 @@ jobs:
             return 0
           }
 
-          # Validate untrusted exclude rule grammar strictly (DIR, EXT, or FILE only).
-          # Rejects traversal, absolute paths, shell metacharacters, or arbitrary code.
+          # Validate relative exclude globs as passive data, never shell code.
+          has_glob_meta() {
+            [[ "$1" == *'*'* || "$1" == *'?'* || "$1" == *'['* || "$1" == *']'* ]]
+          }
+
+          validate_glob_pattern() {
+            local pattern="$1"
+            local component char in_class class_has_member i class_start range_start range_end
+            local posix_class_re='^\[:(alnum|alpha|blank|cntrl|digit|graph|lower|print|punct|space|upper|xdigit):\]'
+            local -a components=()
+            [[ -n "${pattern}" && "${pattern}" != *"//"* ]] || return 1
+            pattern="${pattern%/}"
+            [[ -n "${pattern}" ]] || return 1
+            IFS='/' read -r -a components <<< "${pattern}"
+            for component in "${components[@]}"; do
+              [[ -n "${component}" && "${component}" != "." && "${component}" != ".." ]] || return 1
+              in_class=0
+              class_has_member=0
+              i=0
+              while (( i < ${#component} )); do
+                char="${component:i:1}"
+                if (( in_class == 1 )) && [[ "${char}" == "[" ]]; then
+                  if [[ "${component:i}" =~ ${posix_class_re} ]]; then
+                    class_has_member=1
+                    i=$((i + ${#BASH_REMATCH[0]}))
+                    continue
+                  fi
+                  return 1
+                fi
+                if (( in_class == 1 )) && [[ "${char}" == "-" ]]; then
+                  class_start=1
+                  if [[ "${component:1:1}" == "!" || "${component:1:1}" == "^" ]]; then
+                    class_start=2
+                  fi
+                  if (( i > class_start )) && [[ "${component:i+1:1}" != "]" ]]; then
+                    range_start="${component:i-1:1}"
+                    range_end="${component:i+1:1}"
+                    [[ "${range_start}" != "]" && "${range_end}" != "[" ]] || return 1
+                    [[ "${range_start}" > "${range_end}" ]] && return 1
+                  fi
+                fi
+                case "${char}" in
+                  '[')
+                    (( in_class == 0 )) || return 1
+                    in_class=1
+                    class_has_member=0
+                    ;;
+                  ']')
+                    (( in_class == 1 && class_has_member == 1 )) || return 1
+                    in_class=0
+                    ;;
+                  '!'|'^')
+                    if (( in_class == 1 && class_has_member == 0 )); then
+                      :
+                    elif (( in_class == 1 )); then
+                      class_has_member=1
+                    fi
+                    ;;
+                  *)
+                    (( in_class == 1 )) && class_has_member=1
+                    ;;
+                esac
+                i=$((i + 1))
+              done
+              (( in_class == 0 )) || return 1
+            done
+            return 0
+          }
+
+          # Match slash-separated globs component-wise; * never crosses '/'.
+          # A trailing slash or /* selects the matched directory subtree.
+          glob_path_matches() {
+            local rel_path="$1"
+            local pattern="$2"
+            local subtree=0
+            local i
+            local -a path_parts=() pattern_parts=()
+            if [[ "${pattern}" == */ ]]; then
+              pattern="${pattern%/}"
+              subtree=1
+            fi
+            if [[ "${pattern}" == *"/*" ]]; then
+              pattern="${pattern%"/*"}"
+              subtree=1
+            fi
+            [[ -n "${pattern}" ]] || return 1
+            IFS='/' read -r -a path_parts <<< "${rel_path}"
+            IFS='/' read -r -a pattern_parts <<< "${pattern}"
+            if (( subtree == 1 )); then
+              (( ${#path_parts[@]} >= ${#pattern_parts[@]} )) || return 1
+            else
+              (( ${#path_parts[@]} == ${#pattern_parts[@]} )) || return 1
+            fi
+            for (( i = 0; i < ${#pattern_parts[@]}; i++ )); do
+              [[ "${path_parts[i]}" == ${pattern_parts[i]} ]] || return 1
+            done
+            return 0
+          }
+
+          # Rejects traversal, absolute paths, shell operators, and controls.
           classify_and_validate_exclude_rule() {
             local LC_ALL=C raw="$1"
             local norm="${raw#./}"
             if has_cntrl "${raw}" || [[ "${raw}" == *$' '* ]]; then
               return 1
             fi
-            if [[ "${raw}" == /* || "${norm}" == /* || "${raw}" == *\* ]]; then
+            if [[ "${raw}" == /* || "${norm}" == /* || "${norm}" == *"//"* || \
+                  "${norm}" == *\\* ]]; then
               return 1
             fi
             if [[ "${norm}" == ".." || "${norm}" == "../"* || \
                   "${norm}" == *"/.." || "${norm}" == *"/../"* || \
-                  "${norm}" == "." || "${norm}" == "./"* || "${norm}" == *"/./"* ]]; then
+                  "${norm}" == "." || "${norm}" == "./"* || \
+                  "${norm}" == *"/." || "${norm}" == *"/./"* ]]; then
               return 1
             fi
-            # Reject shell metacharacters and whitespace inside exclusion patterns.
-            local bad_chars=$'[[:space:]\\$`;&|()<>\"\047\\[\\]\\?]'
+            # Glob operators are permitted; shell operators and expansions are not.
+            local bad_chars=$'[[:space:]\\$`;&|()<>\"\047]'
             if [[ "${norm}" =~ ${bad_chars} ]]; then
               return 1
             fi
-            # Class A: Directory rule (<rel_dir>/* or <rel_dir>/)
+            if has_glob_meta "${norm}" && ! validate_glob_pattern "${norm}"; then
+              return 1
+            fi
+            # Preserve the optimized literal directory and extension rules.
             if [[ "${norm}" == *"/*" ]]; then
               local d_part="${norm%"/*"}"
-              [[ -n "${d_part}" && "${d_part}" != *"*" ]] || return 1
-              printf 'DIR'
-              return 0
+              if [[ -n "${d_part}" ]] && ! has_glob_meta "${d_part}"; then
+                printf 'DIR'
+                return 0
+              fi
             fi
             if [[ "${norm}" == *"/" ]]; then
               local d_slash="${norm%"/"}"
-              [[ -n "${d_slash}" && "${d_slash}" != *"*" ]] || return 1
-              printf 'DIR'
-              return 0
+              if [[ -n "${d_slash}" ]] && ! has_glob_meta "${d_slash}"; then
+                printf 'DIR'
+                return 0
+              fi
             fi
-            # Class B: File-type rule (*.<ext> or <rel_dir>/*.<ext>)
+            # Preserve optimized simple extension rules where possible.
             if [[ "${norm}" == "*."* && "${norm}" != *"/"* ]]; then
               local ext_only="${norm#*.}"
-              [[ "${ext_only}" =~ ^[A-Za-z0-9._+-]+$ && "${ext_only}" != *"*" ]] || return 1
-              printf 'EXT'
-              return 0
+              if [[ "${ext_only}" =~ ^[A-Za-z0-9._+-]+$ ]] && \
+                 ! has_glob_meta "${ext_only}"; then
+                printf 'EXT'
+                return 0
+              fi
             fi
             if [[ "${norm}" == *"/*."* ]]; then
               local dir_pfx="${norm%%/*\.*}"
               local scoped_ext="${norm##*/*.}"
-              [[ -n "${dir_pfx}" && "${dir_pfx}" != *"*" ]] || return 1
-              [[ "${scoped_ext}" =~ ^[A-Za-z0-9._+-]+$ && "${scoped_ext}" != *"*" ]] || return 1
-              printf 'EXT'
+              if [[ -n "${dir_pfx}" ]] && ! has_glob_meta "${dir_pfx}" && \
+                 [[ "${scoped_ext}" =~ ^[A-Za-z0-9._+-]+$ ]] && \
+                 ! has_glob_meta "${scoped_ext}"; then
+                printf 'EXT'
+                return 0
+              fi
+            fi
+            if has_glob_meta "${norm}"; then
+              printf 'GLOB'
               return 0
             fi
-            # Class C: Exact relative file path (zero wildcards)
-            if [[ "${norm}" != *"*" ]]; then
-              [[ "${norm}" =~ ^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$ ]] || return 1
+            if [[ "${norm}" =~ ^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$ ]]; then
               printf 'FILE'
               return 0
             fi
@@ -1049,9 +1160,10 @@ jobs:
             exit 1
           fi
 
-          # Parse untrusted exclude manifest strictly as passive DIR/EXT/FILE data.
+          # Parse untrusted exclude manifest strictly as passive pattern data.
           declare -a exclude_dirs=()
           declare -a exclude_exts=()
+          declare -a exclude_globs=()
           declare -A exclude_file_map=()
           set -f
           if [[ -n "${real_excl}" ]]; then
@@ -1077,8 +1189,10 @@ jobs:
                 exclude_dirs+=("${d_clean}")
               elif [[ "${rule_class}" == "EXT" ]]; then
                 exclude_exts+=("${norm_pat}")
-              else
+              elif [[ "${rule_class}" == "FILE" ]]; then
                 exclude_file_map["${norm_pat}"]="${pat}"
+              else
+                exclude_globs+=("${norm_pat}")
               fi
             done < "${real_excl}"
           fi
@@ -1279,6 +1393,17 @@ jobs:
               fi
             done
             (( ext_matched == 1 )) && continue
+
+            glob_matched=0
+            for glob_rule in "${exclude_globs[@]}"; do
+              if glob_path_matches "${norm_file}" "${glob_rule}"; then
+                glob_matched=1
+                printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${glob_rule}" >> "${excl_log}"
+                log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${glob_rule})"
+                break
+              fi
+            done
+            (( glob_matched == 1 )) && continue
 
             # Fast-path Bash pattern and bounded 256-byte line-1 shebang check.
             is_pattern_match=0

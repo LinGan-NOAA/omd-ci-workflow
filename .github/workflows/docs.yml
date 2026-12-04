@@ -154,15 +154,21 @@ jobs:
              treats it strictly as passive untrusted data (``<= 1 MiB``, zero
              NUL bytes, ``text/*`` MIME, ``set -f`` read loop, **zero code or
              script execution**). On ``pull_request`` runs, the manifest is
-             fetched from ``trusted_base`` and fails closed if missing. Only
-             three repository-relative rule forms are allowed:
+             fetched from ``trusted_base`` and fails closed if missing.
+             Repository-relative paths and shell-style globs are allowed:
 
-             * **Directory Rule:** ``./<rel_dir>/*`` or ``<rel_dir>/``
-             * **File-Type Rule:** ``*.<ext>`` or ``./<rel_dir>/*.<ext>``
+             * **Directory Rule:** ``./<rel_dir>/*`` or ``<rel_dir>/``;
+               these exclude the matched directory subtree.
+             * **Glob Rule:** ``*`` (zero or more characters), ``?`` (one
+               character), and bracket classes such as ``[ab]``, ``[a-z]``,
+               ``[!a]``, or ``[[:digit:]]``. Wildcards match within one path
+               component; ``**`` has no special meaning.
              * **Exact File Rule:** ``./<rel_path>`` or ``<rel_path>``
 
-             Any traversal (``..``), absolute path, shell metacharacter, or
-             unsupported wildcard fails closed (``FAIL (invalid_exclude_rule)``).
+             Absolute paths, traversal (``..``), shell operators/expansions,
+             control bytes, and malformed bracket expressions fail closed
+             (``FAIL (invalid_exclude_rule)``). Patterns are never evaluated as
+             shell code.
 
           2. **Untrusted Target Files & Symlinks:**
              All checked files and symlinks in the client branch are treated as
