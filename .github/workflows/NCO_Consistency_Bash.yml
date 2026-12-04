@@ -599,6 +599,21 @@ jobs:
             [[ "${s}" == *[[:cntrl:]]* ]]
           }
 
+          # Scan hex bytes because Bash cannot pass NUL bytes in arguments.
+          has_nul_bytes() {
+            local -a scan_status
+            LC_ALL=C od -An -v -t x1 -- "$1" |
+              LC_ALL=C grep -Eq '(^|[[:space:]])00([[:space:]]|$)'
+            scan_status=( "${PIPESTATUS[@]}" )
+            if (( scan_status[1] == 0 )); then
+              return 0
+            fi
+            if (( scan_status[0] != 0 || scan_status[1] != 1 )); then
+              return 2
+            fi
+            return 1
+          }
+
           # Zero-fork logger stripping CR/LF/control bytes to prevent log injection.
           log_msg() {
             local LC_ALL=C s="$1"
@@ -755,12 +770,24 @@ jobs:
             fi
 
             # Reject NUL bytes (binary/executable content) without executing file.
-            if LC_ALL=C grep -q $'\x00' -- "${cand_path}" 2>/dev/null; then
+            local nul_scan_status=1
+            if has_nul_bytes "${cand_path}"; then
+              nul_scan_status=0
+            else
+              nul_scan_status=$?
+            fi
+            if (( nul_scan_status != 1 )); then
               local tag_name="invalid_target_filetype"
               [[ "${sym_flag}" == "1" ]] && tag_name="invalid_symlink_target_type"
-              log_msg "FAIL (${tag_name}): ${display_path} contains NUL bytes"
+              local issue_message="Target file contains binary NUL bytes"
+              if (( nul_scan_status == 0 )); then
+                log_msg "FAIL (${tag_name}): ${display_path} contains NUL bytes"
+              else
+                log_msg "FAIL (${tag_name}): unable to scan ${display_path} for NUL bytes"
+                issue_message="Unable to verify target file for binary NUL bytes"
+              fi
               add_nco_finding "${display_path}" "1" "error" "${tag_name}" \
-                "Target file contains binary NUL bytes"
+                "${issue_message}"
               return 1
             fi
 
@@ -880,11 +907,19 @@ jobs:
             fi
             excl_size="$(stat -c '%s' -- "${real_excl}" 2>/dev/null || echo 0)"
             excl_mime="$(file --brief --mime-type -- "${real_excl}" 2>/dev/null || true)"
-            if (( excl_size > 1048576 )) || LC_ALL=C grep -q $'\x00' -- "${real_excl}" 2>/dev/null || \
+            excl_nul_status=1
+            if (( excl_size <= 1048576 )); then
+              if has_nul_bytes "${real_excl}"; then
+                excl_nul_status=0
+              else
+                excl_nul_status=$?
+              fi
+            fi
+            if (( excl_size > 1048576 || excl_nul_status != 1 )) || \
                [[ "${excl_mime}" != text/* && "${excl_mime}" != "inode/x-empty" ]]; then
-              log_msg "FAIL (invalid_exclude_rule): exclude file fails size/NUL/MIME check (${norm_excl_rel})"
+              log_msg "FAIL (invalid_exclude_rule): exclude file failed size/NUL/MIME validation (${norm_excl_rel})"
               add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_rule" \
-                "Untrusted exclude file exceeds 1 MiB, contains NULs, or is non-text"
+                "Untrusted exclude file exceeds 1 MiB, contains NULs, fails NUL scanning, or is non-text"
               finalize_nco_xml
               log_msg "SUMMARY: bash-check exiting with status 1"
               exit 1
