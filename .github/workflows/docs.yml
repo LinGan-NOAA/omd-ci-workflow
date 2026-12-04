@@ -49,9 +49,7 @@ jobs:
       contents: read
     timeout-minutes: 15
     # Gate PR runs with pr-ci-approval ONLY inside NOAA-EMC/omd-ci-workflow.
-    environment: >-
-      ${{ github.repository == 'NOAA-EMC/omd-ci-workflow'
-      && github.event_name == 'pull_request' && 'pr-ci-approval' || '' }}
+    environment: ${{ github.repository == 'NOAA-EMC/omd-ci-workflow' && github.event_name == 'pull_request' && 'pr-ci-approval' || '' }}
 
     steps:
       # Shallow, credential-less checkout with submodules disabled for safety.
@@ -72,8 +70,7 @@ jobs:
           python3 -m venv "${venv_dir}"
           "${venv_dir}/bin/pip" install --quiet --upgrade pip
           "${venv_dir}/bin/pip" install --quiet sphinx sphinxcontrib-bibtex sphinx-rtd-theme
-          printf '%s
-' "${venv_dir}/bin" >> "${GITHUB_PATH}"
+          printf '%s\n' "${venv_dir}/bin" >> "${GITHUB_PATH}"
 
       # Scaffold minimal Sphinx layout if running in a standalone repo (e.g.,
       # NOAA-EMC/omd-ci-workflow) and inject updated Pillar 1 & 5 guidance.
