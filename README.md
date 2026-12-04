@@ -8,15 +8,7 @@ Serves as a centralized hub of reusable CI workflow templates designed to standa
 
 Code Manager: Lin Gan
 
-## Top level of your repository:
+* `README.md` - https://github.com/NOAA-EMC/omd-ci-workflow/blob/main/README.md
+* `LICENSE` - https://github.com/NOAA-EMC/omd-ci-workflow/blob/main/LICENSE
+* `DISCLAIMER` - https://github.com/NOAA-EMC/omd-ci-workflow/blob/main/DISCLAIMER 
 
-* `README.md` - The `README.md` file should have a short section at the bottom
-  called "DISCLAIMER", with a really brief statement saying that code is provided on an "as is" basis, and the user assumes responsibility for its use.
-* `LICENSE` - The text of the `CC0` license.
-* `DISCLAIMER` - Disclaimer 
-   
-## License
-
-This project is part of NOAA-EMC Ecosystem. 
-
-See LICENSE and DISCLAIMER for details.
