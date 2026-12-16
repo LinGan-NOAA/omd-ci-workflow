@@ -1,24 +1,39 @@
+---
 name: docs
 
-on:
+"on":
   push:
   pull_request:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
+
+concurrency:
+  group: >-
+    hpc-standard-docs-${{ github.workflow }}-${{
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_OPTIONS: "--no-deprecation"
 
 jobs:
   docs:
     runs-on: ubuntu-latest
+    environment: >-
+      ${{ github.repository == 'NOAA-EMC/omd-ci-workflow' &&
+      github.event_name == 'pull_request' && 'pr-ci-approval' || '' }}
     permissions:
+      actions: read
       contents: read
     timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          path: rrfs-workflow
+          path: repo-src
           fetch-depth: 1
           submodules: false
           persist-credentials: false
@@ -29,7 +44,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install documentation dependencies
+        shell: bash
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install sphinx sphinxcontrib-bibtex sphinx-rtd-theme myst-parser
 
@@ -37,11 +54,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd rrfs-workflow
-
-          cp .github/workflows/docs/README.MD docs/source/ci_guidance.md
+          cd repo-src
 
           mkdir -p docs/source/_static
+          cp .github/workflows/docs/README.MD docs/source/ci_guidance.md
+
           cat > docs/source/_static/ci_standard.css <<'EOF_CSS'
           :root {
             --ci-navy: #0B3D91;
@@ -107,14 +124,39 @@ jobs:
           }
           EOF_CSS
 
-          cat >> docs/source/conf.py <<'EOF_CONF'
-
+          if [[ ! -f docs/source/conf.py ]]; then
+            cat > docs/source/conf.py <<'EOF_CONF'
+          project = "HPC Standard Bash CI"
+          author = "NOAA/NWS/OMD"
+          extensions = ["myst_parser"]
           source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
-          extensions.append("myst_parser")
+          html_theme = "sphinx_rtd_theme"
+          html_static_path = ["_static"]
           html_css_files = ["ci_standard.css"]
           EOF_CONF
+          else
+            if ! grep -q "myst_parser" docs/source/conf.py; then
+              printf '\nsource_suffix = {".rst": "restructuredtext", ".md": "markdown"}\nextensions.append("myst_parser")\n' \
+                >> docs/source/conf.py
+            fi
+            if ! grep -q "ci_standard.css" docs/source/conf.py; then
+              printf '\nhtml_static_path = ["_static"]\nhtml_css_files = ["ci_standard.css"]\n' \
+                >> docs/source/conf.py
+            fi
+          fi
 
-          python - <<'PY'
+          if [[ ! -f docs/source/index.rst ]]; then
+            cat > docs/source/index.rst <<'EOF_IDX'
+          HPC Standard Bash CI Documentation
+          ==================================
+
+          .. toctree::
+             :maxdepth: 2
+
+             ci_guidance
+          EOF_IDX
+          else
+            python - <<'PY'
           from pathlib import Path
 
           index_path = Path("docs/source/index.rst")
@@ -136,14 +178,19 @@ jobs:
                   "\n".join(lines) + "\n", encoding="utf-8"
               )
           PY
+          fi
 
       - name: Build Sphinx HTML documentation
-        run: sphinx-build -b html rrfs-workflow/docs/source rrfs-workflow/docs/build/html
+        shell: bash
+        run: |
+          set -euo pipefail
+          sphinx-build -b html repo-src/docs/source repo-src/docs/build/html
 
       - name: Upload documentation artifact
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rrfs-workflow-docs
-          path: rrfs-workflow/docs/build/html
+          name: hpc-standard-ci-docs
+          path: repo-src/docs/build/html
           if-no-files-found: error
           include-hidden-files: false
