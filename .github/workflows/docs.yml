@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           cd rrfs-workflow
 
-          cp .github/workflows/READ.MD docs/source/ci_guidance.md
+          cp .github/workflows/README.MD docs/source/ci_guidance.md
 
           mkdir -p docs/source/_static
           cat > docs/source/_static/ci_standard.css <<'EOF_CSS'
